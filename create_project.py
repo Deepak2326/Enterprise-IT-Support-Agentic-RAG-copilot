@@ -17,7 +17,7 @@ folders=[
 files=[
     "app/main.py",
     "ingest_sample_kb.py",
-    "requirements.txt"
+    "requirements.txt",
     "run.py",
     ".env",
 ]
