@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Runtime data stays local; only sample KB documents belong in source control.
+data/*.db
+data/*.db-*
+uploads/

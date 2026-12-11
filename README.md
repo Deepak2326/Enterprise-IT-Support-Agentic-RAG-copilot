@@ -248,12 +248,37 @@ FDE_Agentic_RAG_IT_Copilot/
 
 ## 7. Setup
 
-**Current checkout:** `run.py` loads and chunks `company_it_handbook.md`, generates
-embeddings, and uploads them to Pinecone. `app/main.py` and `ingest_sample_kb.py`
-are empty; API routes, UI assets, LLM clients, and LangGraph workflows described
-elsewhere in this README are not implemented in this checkout. The sections
-above and below describe the intended application. This dependency migration
-preserves the implemented ingestion and retrieval pipeline.
+### Render deployment
+
+The root `render.yaml` defines a Python web service. Create a Render Blueprint
+from this repository and the branch containing the deployment configuration.
+Supply `GROQ_API_KEY`, `TAVILY_API_KEY`, and `PINECONE_API_KEY` through Render's
+secret environment fields; never commit `.env`. Render generates a separate
+`ADMIN_API_KEY` for uploads. View that secret in your Render environment when
+using the upload dialog.
+
+The build installs CPU-only PyTorch and caches the local MiniLM model. Production
+starts with `uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1` and
+checks `/api/health`. The local `python run.py` development command is unchanged.
+The existing Pinecone index is reused; do not run ingestion during deployment.
+
+The Blueprint initially selects Free compute. Its 512 MB RAM may be insufficient
+for this ML dependency stack; verify a real retrieval/chat request after deploy,
+not only the health check. No paid upgrade is automatic. Free services sleep
+when idle, and local SQLite audit records and uploaded source files disappear
+on restart/redeploy. Pinecone vectors remain remote and are unaffected. Durable
+audit/upload storage requires a persistent disk on a paid Render service or a
+separately agreed storage migration. Local audit records/uploads are excluded
+from Git and are not transferred during deployment.
+
+The existing chat endpoint is public (upload is admin-key protected). Only
+deploy a knowledge base intended for the people who can access the site.
+See [Render's FastAPI guide](https://render.com/docs/deploy-fastapi) and
+[Free instance limitations](https://render.com/docs/free).
+
+The ingestion pipeline uses local Hugging Face embeddings and Pinecone.
+`app/rag/workflow.py` uses Groq for LangGraph routing, evidence grading, query
+rewriting, and answer generation. Configure both providers below.
 
 ### Step 1 ? Use the existing virtual environment
 
@@ -287,13 +312,25 @@ use the local cache. No Hugging Face or OpenAI API key is required.
 Preserve any existing `TAVILY_API_KEY`, `ADMIN_API_KEY`, `APP_ENV`, paths, and other
 unrelated settings. `.env` is ignored by Git; never commit credentials.
 
-There is no active LLM client to replace, so this migration does not add an
-unused Groq dependency or require `GROQ_API_KEY`. When the LLM workflow is
-implemented, obtain a free key from [Groq Console](https://console.groq.com/keys),
-use `langchain-groq` / `ChatGroq`, and configure `GROQ_API_KEY` and `GROQ_MODEL`.
-Check [supported models](https://console.groq.com/docs/models) and
-[free-plan limits](https://console.groq.com/docs/rate-limits) at that time.
-Do not assume older Llama model examples remain available on the free tier.
+The workflow uses `langchain-groq` / `ChatGroq`. Obtain a free API key from
+[Groq Console](https://console.groq.com/keys) and configure it locally in `.env`:
+
+```env
+GROQ_API_KEY=your_groq_api_key_here
+GROQ_MODEL=qwen/qwen3.8-27b
+```
+
+Qwen is an Alibaba model hosted by Groq; no OpenAI API key or credits are used.
+The selected model supports JSON object mode, structured output, tool calling,
+and a 131,072-token context window. The existing workflow's JSON mode, Pydantic
+schemas, prompts, and graph transitions are preserved. Reasoning is hidden from
+answer content. Groq currently labels this model **preview**, so availability
+may change; `GROQ_MODEL` allows selecting another compatible model.
+See the [model documentation](https://console.groq.com/docs/model/qwen/qwen3.8-27b).
+The [free tier](https://console.groq.com/docs/rate-limits) has request and token
+limits and can still return rate-limit errors. Stay on the Free plan to avoid
+usage charges; configuring a model does not enforce billing limits on a paid account.
+A missing key produces an explicit `GROQ_API_KEY` configuration error.
 
 ### Step 3 ? Configure a separate Pinecone index
 
@@ -315,17 +352,23 @@ Never reuse vectors from another embedding model, even if its dimension is 384.
 Use an empty index dedicated to this MiniLM model and re-ingest source documents.
 Dimension mismatches raise an actionable error; existing indexes are never deleted.
 
-### Step 4 ? Run the existing ingestion entry point
+### Step 4 ? Ingest knowledge and run the workflow
 
 ```powershell
-python run.py
+python ingest_sample_kb.py
 ```
 
-This runs document loading ? unchanged 900-character chunks / 120-character
-overlap ? local Hugging Face embeddings ? Pinecone storage. The current `run.py`
-uses an existing absolute path to the handbook; keep running it from this checkout.
-Repeated ingestion adds new vectors, as before; it is not an idempotent sync.
-`ingest_sample_kb.py` is currently empty and does not ingest anything.
+This loads the sample documents with the existing chunking and metadata, creates
+local embeddings, and stores them in Pinecone. Repeated ingestion adds new
+vectors, as before; it is not an idempotent sync.
+
+After setting `GROQ_API_KEY`, exercise the LangGraph workflow:
+
+```powershell
+python -c "from app.rag.workflow import ask; print(ask('How do I connect to the company VPN from home?'))"
+```
+
+Web fallback also needs the existing `TAVILY_API_KEY`.
 
 Test retrieval after ingestion:
 
@@ -340,12 +383,14 @@ python -m unittest discover -s tests -v
 python -m pip check
 ```
 
-`run.py` currently exits after ingestion; it does not start a web server. There is
-no working browser UI or `/api/chat` endpoint in this checkout to start or test.
+The current server entry point is `python run.py` (port 8080). It requires
+`app.main` to expose a FastAPI `app`; at migration verification time that module
+was still empty, so server startup could not be validated.
 
 ### Dependency compatibility
 
-`langchain-huggingface` and `sentence-transformers` replace direct OpenAI usage.
+`langchain-huggingface` and `sentence-transformers` provide local embeddings;
+`langchain-groq` replaces the OpenAI chat client.
 The pinned `langchain-pinecone==0.2.13` itself requires `langchain-openai`, which
 requires the OpenAI SDK. Pip retains these transitive packages for compatibility;
 the application does not instantiate an OpenAI client or call its API. Removing

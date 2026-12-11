@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: enterprise-it-support-copilot
+    runtime: python
+    plan: free
+    buildCommand: >-
+      python -m pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu &&
+      python -m pip install -r requirements.txt &&
+      python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', device='cpu')"
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: APP_ENV
+        value: production
+      - key: HF_HOME
+        value: /opt/render/project/src/.cache/huggingface
+      - key: TOKENIZERS_PARALLELISM
+        value: "false"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: GROQ_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: PINECONE_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: qwen/qwen3.8-27b
+      - key: EMBEDDING_MODEL
+        value: sentence-transformers/all-MiniLM-L6-v2
+      - key: PINECONE_INDEX_NAME
+        value: fde-it-support-rag-minilm-l6-v2
+      - key: PINECONE_NAMESPACE
+        value: company-it-kb
+      - key: ADMIN_API_KEY
+        generateValue: true
