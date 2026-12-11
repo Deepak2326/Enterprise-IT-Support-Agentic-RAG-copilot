@@ -248,119 +248,108 @@ FDE_Agentic_RAG_IT_Copilot/
 
 ## 7. Setup
 
-### Step 1 — Create virtual environment
+**Current checkout:** `run.py` loads and chunks `company_it_handbook.md`, generates
+embeddings, and uploads them to Pinecone. `app/main.py` and `ingest_sample_kb.py`
+are empty; API routes, UI assets, LLM clients, and LangGraph workflows described
+elsewhere in this README are not implemented in this checkout. The sections
+above and below describe the intended application. This dependency migration
+preserves the implemented ingestion and retrieval pipeline.
 
-```bash
-python -m venv venv
+### Step 1 ? Use the existing virtual environment
+
+Windows PowerShell (from the repository root):
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
-Windows:
+For a fresh checkout only, create the environment with `python -m venv .venv`.
+On macOS/Linux, activate it with `source .venv/bin/activate`.
 
-```bash
-venv\Scripts\activate
-```
+### Step 2 ? Configure environment
 
-macOS/Linux:
-
-```bash
-source venv/bin/activate
-```
-
-### Step 2 — Install dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### Step 3 — Configure environment
-
-Create a `.env` file in the project root directory with the following variables:
+For a fresh checkout, copy `.env.example` to `.env`; do not overwrite an existing
+`.env` containing credentials. Set:
 
 ```env
-# LLM API Keys
-GROQ_API_KEY=your_groq_api_key_here
-OPENAI_API_KEY=your_openai_api_key_here
-
-# External Search
-TAVILY_API_KEY=your_tavily_api_key_here
-
-# Vector Database (Pinecone)
 PINECONE_API_KEY=your_pinecone_api_key_here
-PINECONE_INDEX_NAME=fde-it-support-rag
+PINECONE_INDEX_NAME=fde-it-support-rag-minilm-l6-v2
 PINECONE_NAMESPACE=company-it-kb
-
-# LLM Models
-GROQ_MODEL=openai/gpt-oss-20b
-OPENAI_MODEL=gpt-4o-mini
-EMBEDDING_MODEL=text-embedding-3-small
-
-# Security
-ADMIN_API_KEY=change-me-in-production
-
-# Application Settings
-APP_ENV=development
+EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
 ```
 
-#### Environment Variable Reference
+Embeddings run locally on CPU, with normalization enabled and 384 dimensions.
+The same cached embedding object is used for document ingestion and queries.
+The first run downloads public model weights from Hugging Face; subsequent runs
+use the local cache. No Hugging Face or OpenAI API key is required.
 
-| Variable | Description | Example | Required |
-|---|---|---|---|
-| `GROQ_API_KEY` | API key for Groq LLM (routing, grading, generation) | `gsk_...` | ✅ Yes |
-| `OPENAI_API_KEY` | API key for OpenAI (embeddings and fallback LLM) | `sk-...` | ✅ Yes |
-| `TAVILY_API_KEY` | API key for Tavily web search | `tvly-...` | ✅ Yes |
-| `PINECONE_API_KEY` | API key for Pinecone vector database | `pckey-...` | ✅ Yes |
-| `PINECONE_INDEX_NAME` | Pinecone index name | `fde-it-support-rag` | ⚠️ Optional (default: `fde-it-support-rag`) |
-| `PINECONE_NAMESPACE` | Pinecone namespace for document isolation | `company-it-kb` | ⚠️ Optional (default: `company-it-kb`) |
-| `GROQ_MODEL` | Groq model identifier | `openai/gpt-oss-20b` | ⚠️ Optional (default: `openai/gpt-oss-20b`) |
-| `OPENAI_MODEL` | OpenAI model identifier | `gpt-4o-mini` | ⚠️ Optional (default: `gpt-4o-mini`) |
-| `EMBEDDING_MODEL` | Embedding model for vectorization | `text-embedding-3-small` | ⚠️ Optional (default: `text-embedding-3-small`) |
-| `ADMIN_API_KEY` | Secret key for admin endpoints (document ingestion) | `your-secure-key` | ⚠️ Optional (default: `change-me`) |
-| `APP_ENV` | Application environment | `development` or `production` | ⚠️ Optional (default: `development`) |
+Preserve any existing `TAVILY_API_KEY`, `ADMIN_API_KEY`, `APP_ENV`, paths, and other
+unrelated settings. `.env` is ignored by Git; never commit credentials.
 
-**⚠️ Important Security Notes:**
+There is no active LLM client to replace, so this migration does not add an
+unused Groq dependency or require `GROQ_API_KEY`. When the LLM workflow is
+implemented, obtain a free key from [Groq Console](https://console.groq.com/keys),
+use `langchain-groq` / `ChatGroq`, and configure `GROQ_API_KEY` and `GROQ_MODEL`.
+Check [supported models](https://console.groq.com/docs/models) and
+[free-plan limits](https://console.groq.com/docs/rate-limits) at that time.
+Do not assume older Llama model examples remain available on the free tier.
 
-- Never commit `.env` to version control. Add it to `.gitignore`.
-- Change `ADMIN_API_KEY` to a secure random value in production.
-- Use environment variables instead of hardcoding secrets.
-- Restrict API key access to only the services that need them.
+### Step 3 ? Configure a separate Pinecone index
 
-### Step 4 — Load sample company knowledge
+The legacy `fde-it-support-rag` index has 1,536 dimensions. Leave it untouched.
+The application creates `fde-it-support-rag-minilm-l6-v2` if absent, with:
 
-```bash
-python ingest_sample_kb.py
-```
+- Vector type: dense; dimensions: **384**.
+- Similarity metric: **cosine** (unchanged).
+- Deployment: serverless, AWS, `us-east-1` (unchanged).
+- Namespace: `company-it-kb` (unchanged).
 
-This demonstrates the RAG ingestion pipeline:
+If manual setup is needed, open Pinecone Console ? Database ? Indexes ? Create
+index. Choose a new name, select your own vectors (not integrated embeddings),
+and enter the settings above. Set `PINECONE_INDEX_NAME` to that exact name.
+If your plan has reached its index quota, the run will fail; do not delete the
+legacy index or upgrade to a paid plan automatically.
 
-```text
-Company Documents
-   ↓
-Load Documents
-   ↓
-Chunk Text
-   ↓
-HuggingFace Embeddings
-   ↓
-Pinecone Vector Database
-```
+Never reuse vectors from another embedding model, even if its dimension is 384.
+Use an empty index dedicated to this MiniLM model and re-ingest source documents.
+Dimension mismatches raise an actionable error; existing indexes are never deleted.
 
-### Step 5 — Run the application
+### Step 4 ? Run the existing ingestion entry point
 
-```bash
+```powershell
 python run.py
 ```
 
-Open:
+This runs document loading ? unchanged 900-character chunks / 120-character
+overlap ? local Hugging Face embeddings ? Pinecone storage. The current `run.py`
+uses an existing absolute path to the handbook; keep running it from this checkout.
+Repeated ingestion adds new vectors, as before; it is not an idempotent sync.
+`ingest_sample_kb.py` is currently empty and does not ingest anything.
 
-```text
-http://127.0.0.1:8000
+Test retrieval after ingestion:
+
+```powershell
+python -c "from app.rag.vectorstore import get_retriever; docs = get_retriever().invoke('How do I connect to the company VPN from home?'); print([(d.page_content, d.metadata) for d in docs])"
 ```
 
-FastAPI API docs:
+Run migration regression tests:
 
-```text
-http://127.0.0.1:8000/docs
+```powershell
+python -m unittest discover -s tests -v
+python -m pip check
 ```
+
+`run.py` currently exits after ingestion; it does not start a web server. There is
+no working browser UI or `/api/chat` endpoint in this checkout to start or test.
+
+### Dependency compatibility
+
+`langchain-huggingface` and `sentence-transformers` replace direct OpenAI usage.
+The pinned `langchain-pinecone==0.2.13` itself requires `langchain-openai`, which
+requires the OpenAI SDK. Pip retains these transitive packages for compatibility;
+the application does not instantiate an OpenAI client or call its API. Removing
+them forcibly would break the installed package dependency requirements.
 
 ---
 
