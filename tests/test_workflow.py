@@ -44,8 +44,17 @@ class GroqMigrationTests(unittest.TestCase):
     def test_private_kb_branch(self):
         result, _, web = self.run_graph(['{"route":"kb"}', '{"grade":"good"}', "Use MFA."])
         self.assertEqual(result["source_used"], "private_kb")
-        self.assertEqual(result["citations"][0]["title"], "handbook.md")
+        self.assertEqual(result["citations"], [])
         web.invoke.assert_not_called()
+
+    def test_private_answer_after_retry_clears_previous_web_sources(self):
+        with patch.object(wf.settings, "max_retries", 1):
+            result, _, web = self.run_graph([
+                '{"route":"kb"}', '{"grade":"weak"}', '{"grade":"weak"}',
+                "VPN connection MFA", '{"grade":"good"}', "Use MFA."])
+        web.invoke.assert_called_once()
+        self.assertEqual(result["source_used"], "private_kb")
+        self.assertEqual(result["citations"], [])
 
     def test_web_fallback(self):
         result, _, web = self.run_graph([
