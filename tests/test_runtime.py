@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,18 @@ from app.services.ingestion import load_file, chunk_documents
 
 
 class RuntimeCompatibilityTests(unittest.TestCase):
+    def test_homepage_versions_ui_assets_by_content(self):
+        with TestClient(app) as client:
+            html = client.get("/").text
+            for path in ("/static/css/style.css", "/static/js/app.js"):
+                with self.subTest(path=path):
+                    # Keep the version stable across Windows and Linux checkouts.
+                    content = client.get(path).content.replace(b"\r\n", b"\n")
+                    version = hashlib.sha256(content).hexdigest()[:12]
+                    url = f"{path}?v={version}"
+                    self.assertIn(f'"{url}"', html, f"Update the asset URL to {url}")
+                    self.assertEqual(client.get(url).status_code, 200)
+
     def test_homepage_renders_and_assets_load(self):
         with TestClient(app) as client:
             response = client.get("/")
